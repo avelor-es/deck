@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>deck · control</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0f0f0f;
+      color: #f0f0f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px 12px;
+      border-bottom: 1px solid #1e1e1e;
+    }
+    #counter {
+      font-size: 15px;
+      font-variant-numeric: tabular-nums;
+      color: #888;
+    }
+    #counter span { color: #f0f0f0; font-weight: 500; }
+    #clocks { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+    #clock { font-size: 15px; font-variant-numeric: tabular-nums; color: #f0f0f0; font-weight: 500; }
+    #elapsed { font-size: 12px; font-variant-numeric: tabular-nums; color: #555; }
+    #preview {
+      padding: 16px 20px;
+      display: flex;
+      justify-content: center;
+      border-bottom: 1px solid #1e1e1e;
+      min-height: 100px;
+      align-items: center;
+    }
+    @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+    #thumb {
+      max-width: 100%;
+      max-height: 160px;
+      border-radius: 4px;
+      opacity: 0;
+    }
+    #thumb.visible {
+      animation: fadein 0.25s ease forwards;
+    }
+    #controls { display: flex; flex: 1; height: calc(100% - 210px); }
+    .btn {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.1s;
+      -webkit-touch-callout: none;
+    }
+    .btn:active { background: #1a1a1a; }
+    #btn-prev { border-right: 1px solid #1e1e1e; }
+    .btn svg {
+      width: 36px; height: 36px;
+      stroke: #444; fill: none;
+      stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .btn:active svg { stroke: #888; }
+    .btn.disabled svg { stroke: #222; }
+  </style>
+</head>
+<body>
+  <div id="header">
+    <div id="counter"><span id="current">—</span> / <span id="total">—</span></div>
+    <div id="clocks">
+      <div id="clock">—:—</div>
+      <div id="elapsed">—:——</div>
+    </div>
+  </div>
+  <div id="preview"><canvas id="thumb"></canvas></div>
+  <div id="controls">
+    <div class="btn disabled" id="btn-prev">
+      <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+    </div>
+    <div class="btn" id="btn-next">
+      <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+    </div>
+  </div>
+
+  <script src="/pdfjs/pdf.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.js'
+
+    const thumbCanvas = document.getElementById('thumb')
+    const thumbCtx = thumbCanvas.getContext('2d')
+    const elCurrent = document.getElementById('current')
+    const elTotal = document.getElementById('total')
+    const elClock = document.getElementById('clock')
+    const elElapsed = document.getElementById('elapsed')
+    const btnPrev = document.getElementById('btn-prev')
+    const btnNext = document.getElementById('btn-next')
+
+    let pdf = null
+    let current = 1
+    let total = 0
+    let startedAt = null
+    let cache = {}
+
+    async function prerenderThumb(num) {
+      if (cache[num]) return
+      const page = await pdf.getPage(num)
+      const vp = page.getViewport({ scale: 1 })
+      const scale = 160 / vp.height
+      const scaled = page.getViewport({ scale })
+      const off = document.createElement('canvas')
+      off.width = scaled.width
+      off.height = scaled.height
+      await page.render({ canvasContext: off.getContext('2d'), viewport: scaled }).promise
+      cache[num] = off
+    }
+
+    function showThumb(num) {
+      const off = cache[num]
+      if (!off) return
+      thumbCanvas.classList.remove('visible')
+      thumbCanvas.width = off.width
+      thumbCanvas.height = off.height
+      thumbCtx.drawImage(off, 0, 0)
+      void thumbCanvas.offsetWidth
+      thumbCanvas.classList.add('visible')
+    }
+
+    function updateCounter() {
+      elCurrent.textContent = current
+      elTotal.textContent = total
+      btnPrev.classList.toggle('disabled', current <= 1)
+      btnNext.classList.toggle('disabled', current >= total)
+    }
+
+    function pad(n) { return String(n).padStart(2, '0') }
+
+    function updateClocks() {
+      const now = new Date()
+      elClock.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+      if (startedAt) {
+        const secs = Math.floor((Date.now() - startedAt) / 1000)
+        elElapsed.textContent = `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`
+      }
+    }
+
+    setInterval(updateClocks, 1000)
+    updateClocks()
+
+    async function preloadAll() {
+      for (let i = 1; i <= total; i++) await prerenderThumb(i)
+    }
+
+    const ws = new WebSocket(`ws://${location.host}`)
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data)
+      if (msg.type === 'state') {
+        current = msg.current
+        total = msg.total
+        startedAt = msg.startedAt
+        updateCounter()
+        if (pdf) {
+          if (cache[current]) showThumb(current)
+          else prerenderThumb(current).then(() => showThumb(current))
+          preloadAll()
+        }
+      } else if (msg.type === 'slide') {
+        current = msg.current
+        total = msg.total
+        updateCounter()
+        if (cache[current]) showThumb(current)
+        else prerenderThumb(current).then(() => showThumb(current))
+      }
+    }
+
+    btnNext.addEventListener('click', () => {
+      if (current < total) ws.send(JSON.stringify({ type: 'next' }))
+    })
+    btnPrev.addEventListener('click', () => {
+      if (current > 1) ws.send(JSON.stringify({ type: 'prev' }))
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') {
+        e.preventDefault()
+        if (current < total) ws.send(JSON.stringify({ type: 'next' }))
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (current > 1) ws.send(JSON.stringify({ type: 'prev' }))
+      }
+    })
+
+    async function init() {
+      pdf = await pdfjsLib.getDocument('/pdf').promise
+      total = total || pdf.numPages
+      await prerenderThumb(current)
+      showThumb(current)
+      preloadAll()
+    }
+
+    init()
+  </script>
+</body>
+</html>

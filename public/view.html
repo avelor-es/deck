@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>deck · view</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0f0f0f;
+      color: #f0f0f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    #header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 20px 12px;
+      border-bottom: 1px solid #1e1e1e;
+      flex-shrink: 0;
+    }
+    #counter { font-size: 15px; font-variant-numeric: tabular-nums; color: #888; }
+    #counter span { color: #f0f0f0; font-weight: 500; }
+    #clocks { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+    #clock { font-size: 15px; font-variant-numeric: tabular-nums; color: #f0f0f0; font-weight: 500; }
+    #elapsed { font-size: 12px; font-variant-numeric: tabular-nums; color: #555; }
+    #slides { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    #current-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 20px 8px;
+      min-height: 0;
+    }
+    @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+    #current-canvas {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 4px;
+      opacity: 0;
+    }
+    #current-canvas.visible {
+      animation: fadein 0.25s ease forwards;
+    }
+    #next-wrap {
+      flex-shrink: 0;
+      padding: 8px 20px 16px;
+      border-top: 1px solid #1e1e1e;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    #next-label { font-size: 11px; color: #444; text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
+    #next-canvas { max-height: 80px; border-radius: 3px; opacity: 0; }
+    #next-canvas.visible { animation: fadein 0.25s ease forwards; }
+    #nav {
+      margin-left: auto;
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .nav-btn {
+      width: 32px; height: 32px;
+      border: 1px solid #2a2a2a;
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .nav-btn:active { background: #1a1a1a; }
+    .nav-btn svg { width: 16px; height: 16px; stroke: #555; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .nav-btn:active svg { stroke: #888; }
+    .nav-btn.disabled svg { stroke: #222; }
+    #next-end { font-size: 13px; color: #333; padding-left: 4px; }
+  </style>
+</head>
+<body>
+  <div id="header">
+    <div id="counter"><span id="current">—</span> / <span id="total">—</span></div>
+    <div id="clocks">
+      <div id="clock">—:—</div>
+      <div id="elapsed">—:——</div>
+    </div>
+  </div>
+  <div id="slides">
+    <div id="current-wrap"><canvas id="current-canvas"></canvas></div>
+    <div id="next-wrap">
+      <span id="next-label">next</span>
+      <canvas id="next-canvas"></canvas>
+      <span id="next-end"></span>
+      <div id="nav">
+        <button class="nav-btn disabled" id="btn-prev">
+          <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button class="nav-btn" id="btn-next">
+          <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/pdfjs/pdf.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.js'
+
+    const curCanvas = document.getElementById('current-canvas')
+    const curCtx = curCanvas.getContext('2d')
+    const nxtCanvas = document.getElementById('next-canvas')
+    const nxtCtx = nxtCanvas.getContext('2d')
+    const elCurrent = document.getElementById('current')
+    const elTotal = document.getElementById('total')
+    const elClock = document.getElementById('clock')
+    const elElapsed = document.getElementById('elapsed')
+    const elNextEnd = document.getElementById('next-end')
+    const btnPrev = document.getElementById('btn-prev')
+    const btnNext = document.getElementById('btn-next')
+
+    let pdf = null
+    let current = 1
+    let total = 0
+    let startedAt = null
+    let cacheMain = {}
+    let cacheThumb = {}
+
+    async function prerenderMain(num) {
+      if (cacheMain[num]) return
+      const page = await pdf.getPage(num)
+      const vp = page.getViewport({ scale: 1 })
+      const wrap = document.getElementById('current-wrap')
+      const maxH = wrap.clientHeight - 24
+      const maxW = wrap.clientWidth - 40
+      const scale = Math.min(maxW / vp.width, maxH / vp.height)
+      const scaled = page.getViewport({ scale })
+      const off = document.createElement('canvas')
+      off.width = scaled.width
+      off.height = scaled.height
+      await page.render({ canvasContext: off.getContext('2d'), viewport: scaled }).promise
+      cacheMain[num] = off
+    }
+
+    async function prerenderThumb(num) {
+      if (cacheThumb[num]) return
+      const page = await pdf.getPage(num)
+      const vp = page.getViewport({ scale: 1 })
+      const scale = 80 / vp.height
+      const scaled = page.getViewport({ scale })
+      const off = document.createElement('canvas')
+      off.width = scaled.width
+      off.height = scaled.height
+      await page.render({ canvasContext: off.getContext('2d'), viewport: scaled }).promise
+      cacheThumb[num] = off
+    }
+
+    function showMain(num) {
+      const off = cacheMain[num]
+      if (!off) return
+      curCanvas.classList.remove('visible')
+      curCanvas.width = off.width
+      curCanvas.height = off.height
+      curCtx.drawImage(off, 0, 0)
+      void curCanvas.offsetWidth
+      curCanvas.classList.add('visible')
+    }
+
+    function showNext(num) {
+      if (num > total) {
+        nxtCanvas.style.opacity = '0'
+        elNextEnd.textContent = 'end of presentation'
+        return
+      }
+      elNextEnd.textContent = ''
+      const off = cacheThumb[num]
+      if (!off) return
+      nxtCanvas.classList.remove('visible')
+      nxtCanvas.width = off.width
+      nxtCanvas.height = off.height
+      nxtCtx.drawImage(off, 0, 0)
+      void nxtCanvas.offsetWidth
+      nxtCanvas.classList.add('visible')
+    }
+
+    function updateNav() {
+      btnPrev.classList.toggle('disabled', current <= 1)
+      btnNext.classList.toggle('disabled', current >= total)
+    }
+
+    async function update(num) {
+      current = num
+      elCurrent.textContent = current
+      elTotal.textContent = total
+      updateNav()
+
+      if (!cacheMain[current]) await prerenderMain(current)
+      showMain(current)
+
+      const next = current + 1
+      if (next <= total && !cacheThumb[next]) await prerenderThumb(next)
+      showNext(next)
+    }
+
+    async function preloadAll() {
+      for (let i = 1; i <= total; i++) {
+        await prerenderMain(i)
+        await prerenderThumb(i)
+      }
+    }
+
+    function pad(n) { return String(n).padStart(2, '0') }
+
+    function updateClocks() {
+      const now = new Date()
+      elClock.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+      if (startedAt) {
+        const secs = Math.floor((Date.now() - startedAt) / 1000)
+        elElapsed.textContent = `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`
+      }
+    }
+
+    setInterval(updateClocks, 1000)
+    updateClocks()
+
+    const ws = new WebSocket(`ws://${location.host}`)
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data)
+      if (msg.type === 'state') {
+        total = msg.total
+        startedAt = msg.startedAt
+        elTotal.textContent = total
+        if (pdf) update(msg.current).then(() => preloadAll())
+      } else if (msg.type === 'slide') {
+        total = msg.total
+        if (pdf) update(msg.current)
+      }
+    }
+
+    btnNext.addEventListener('click', () => {
+      if (current < total) ws.send(JSON.stringify({ type: 'next' }))
+    })
+    btnPrev.addEventListener('click', () => {
+      if (current > 1) ws.send(JSON.stringify({ type: 'prev' }))
+    })
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') {
+        e.preventDefault()
+        if (current < total) ws.send(JSON.stringify({ type: 'next' }))
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (current > 1) ws.send(JSON.stringify({ type: 'prev' }))
+      }
+    })
+
+    async function init() {
+      pdf = await pdfjsLib.getDocument('/pdf').promise
+      total = total || pdf.numPages
+      elTotal.textContent = total
+      await update(current)
+      preloadAll()
+    }
+
+    init()
+  </script>
+</body>
+</html>

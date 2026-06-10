@@ -1,0 +1,44 @@
+{
+  "name": "@avelor/deck",
+  "version": "1.0.0",
+  "description": "Local presentation remote. Sync PDF slides across devices over WebSocket — no internet required.",
+  "author": "Avelor <contacto@christianecg.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/avelor-es/deck.git"
+  },
+  "homepage": "https://github.com/avelor-es/deck#readme",
+  "bugs": {
+    "url": "https://github.com/avelor-es/deck/issues"
+  },
+  "bin": {
+    "deck": "./bin/deck.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "public"
+  ],
+  "dependencies": {
+    "express": "^4.18.2",
+    "pdfjs-dist": "3.11.174",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.16.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "presentation",
+    "pdf",
+    "slides",
+    "remote",
+    "websocket",
+    "offline",
+    "self-hosted"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

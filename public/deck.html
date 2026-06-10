@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>deck</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+    #stage {
+      width: 100%; height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      opacity: 0;
+    }
+    canvas.visible {
+      animation: fadein 0.3s ease forwards;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="c"></canvas></div>
+  <script src="/pdfjs/pdf.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.js'
+
+    const canvas = document.getElementById('c')
+    const ctx = canvas.getContext('2d')
+    let pdf = null
+    let current = 1
+    let cache = {}
+
+    function scale() {
+      return Math.min(window.innerWidth / 1, window.innerHeight / 1)
+    }
+
+    async function prerenderPage(num) {
+      if (cache[num]) return
+      const page = await pdf.getPage(num)
+      const vp = page.getViewport({ scale: 1 })
+      const s = Math.min(window.innerWidth / vp.width, window.innerHeight / vp.height)
+      const scaled = page.getViewport({ scale: s })
+      const off = document.createElement('canvas')
+      off.width = scaled.width
+      off.height = scaled.height
+      await page.render({ canvasContext: off.getContext('2d'), viewport: scaled }).promise
+      cache[num] = off
+    }
+
+    function showCached(num) {
+      const off = cache[num]
+      if (!off) return
+      canvas.classList.remove('visible')
+      canvas.width = off.width
+      canvas.height = off.height
+      ctx.drawImage(off, 0, 0)
+      void canvas.offsetWidth
+      canvas.classList.add('visible')
+    }
+
+    async function preloadAll() {
+      for (let i = 1; i <= pdf.numPages; i++) {
+        await prerenderPage(i)
+      }
+    }
+
+    async function init() {
+      pdf = await pdfjsLib.getDocument('/pdf').promise
+      await prerenderPage(current)
+      showCached(current)
+      preloadAll()
+    }
+
+    const ws = new WebSocket(`ws://${location.host}`)
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data)
+      if (msg.type === 'state' || msg.type === 'slide') {
+        current = msg.current
+        if (cache[current]) {
+          showCached(current)
+        } else {
+          prerenderPage(current).then(() => showCached(current))
+        }
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      cache = {}
+      if (pdf) preloadAll().then(() => showCached(current))
+    })
+
+    init()
+  </script>
+</body>
+</html>
